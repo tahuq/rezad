@@ -1,104 +1,61 @@
-# rezad
+# cewok
 
-rezad validates locale identifiers for grandfathered fix and reports problems in a stable, sortable format.
+cewok is a decoder helper for mystery blobs, guessing how text was encoded and peeling every wrapper in turn.
 
-Grandfathered fix checks for locale identifiers (python, single file, no dependencies)
+## A familiar moment
 
+Some opaque token turns up in a session cookie or a settings entry, and curiosity strikes. Often it is JSON that was compressed and then encoded, which means a tedious pipeline assembled by trial and error.
 
-## Documentation
-
-- [Usage guide](./USAGE.md): commands, flags and exit codes
-- [Design notes](./DESIGN.md): scope and the decisions behind the output format
-- [FAQ](./FAQ.md): common questions about grandfathered fix
-- [Changelog](./CHANGELOG.md): what changed in each release
-- [Examples](./EXAMPLES.md): sample inputs and the reports they produce
-- [Releases](https://github.com/tahuq/rezad/releases) and [wiki](https://github.com/tahuq/rezad/wiki)
-
-## The problem
-
-Edge cases drive this project. Example one: plural rules vary: some languages have six plural forms. Example two: BCP 47 tags use hyphens while POSIX locales use underscores.
-
-## Setup
+## Usage
 
 ```sh
-pip install git+https://github.com/tahuq/rezad
+cewok "$SESSION_BLOB"
+xclip -o | cewok --all
+cewok --raw --depth 4 cookie.b64 > payload.dat
 ```
 
-Zero dependencies; requires Python 3.10 or newer.
+You get one line per wrapper, labelled and measured, followed by the readable core when there is one.
 
-## Quick start
+## Recognized layers
 
-```sh
-python -m rezad sample.locale
-```
+- Standard and URL safe base64, padded or not.
+- Base32 and base16.
+- Percent encoding and HTML entities.
+- Gzip, zlib and raw deflate.
+- JSON Web Token structure, header and payload only.
 
-From code:
+## Ambiguity
 
-```python
-from main import run
+Many short strings are valid in several encodings at once; `cafe` is both hex and base64. cewok scores each candidate by how plausible the decoded bytes are, favouring valid UTF-8, known magic numbers and balanced JSON, and discards the rest. With `--all` you see the rejected readings and their scores, which helps when the data really is random binary.
 
-code = run(["--apply", "sample.locale"])
-raise SystemExit(code)
-```
+## Tokens and secrets
 
-Returns 0 if nothing was found, 1 if any check failed, 2 if the input could not be read.
+A decoded JWT is shown without checking its signature, and the output says so on the first line. Decoding is not verification. Nothing is sent anywhere, which is the reason to use a local program rather than a web page for strings that may be live credentials.
 
-## Command-line options
+## Guard rails
 
-| Option | Effect |
-|---|---|
-| `--stop` | halt after the first failing check |
-| `--first N` | check only the first N locales |
-| `--json` | emit a JSON array of findings |
+Decompression stops at 50 MiB unless `--max` raises it, so a hostile bomb cannot fill the disk. Recursion stops at eight layers by default. Binary results are summarised with a hex preview and never dumped to a terminal, because stray control sequences can leave the session unreadable.
 
-## Checks
+## Return values
 
-- Fallback chains decide what a user sees when a translation is missing.
-- Sorting order depends on locale, not on code point order.
-- Script subtags like zh-Hant matter more than region for Chinese.
+0 means at least one layer was decoded, 1 means the input did not look encoded and 2 means it could not be read.
 
-## Common questions
+## Whitespace
 
-**Does it touch the original locale identifiers?**
-Never. Fixes, if requested, go to a new file.
+Line breaks and spaces inside the input are removed before decoding, as PEM blocks and email bodies wrap long values. The `-----BEGIN` armour lines are recognised and set aside, and their label is reported as the outermost layer.
 
-**Large inputs?**
-It reads locales incrementally, so memory use stays low.
+## JSON output
 
+With `--json` the result is an array of layers, each giving the codec, input length, output length and score. That is enough to script a reverse transformation when you need to edit the inner value and wrap it up again. The `--wrap` command does this for you, taking the edited payload and the recorded layer list.
 
-## Not supported
+## Character sets
 
-Pathological inputs may be slow; correctness wins.
+A decoded result that is not UTF-8 is tested for UTF-16 by looking for the alternating zero bytes typical of Latin text, which is common in values produced by Windows services. The detected charset is shown next to the preview.
 
-## Reporting issues
+## What it does not do
 
-Please paste the exact input; most bugs are edge cases.
+It does not break encryption. Output that looks uniformly random is reported as such, with its length, and a length that is a multiple of sixteen is mentioned as a hint of a block cipher.
 
-## Reference
+## Batch mode
 
-Plural rules vary: some languages have six plural forms. BCP 47 tags use hyphens while POSIX locales use underscores. Fallback chains decide what a user sees when a translation is missing. Sorting order depends on locale, not on code point order. Script subtags like zh-Hant matter more than region for Chinese. Number formatting swaps comma and period between locales.
-
-## Example run
-
-```
-[WARN] rezad locale=1 plural rules vary: some languages have six plural forms
-[OK] rezad locale=2 BCP 47 tags use hyphens while POSIX locales use underscores
-[FIXABLE] rezad locale=3 fallback chains decide what a user sees when a translation i
-[OK] rezad locale=4 sorting order depends on locale, not on code point order
-[WARN] rezad locale=5 script subtags like zh-Hant matter more than region for Chin
-[OK] rezad locale=6 number formatting swaps comma and period between locales
-[OK] rezad locale=7 plural rules vary: some languages have six plural forms
-[FIXABLE] rezad locale=8 BCP 47 tags use hyphens while POSIX locales use underscores
-```
-
-## How it is tested
-
-Tests run every check against small inputs and compare the result with a golden file. Regressions get a new golden file.
-
-## Principles
-
-Results on stdout, errors on stderr. Everything is a command-line option. Unclear input is flagged rather than interpreted.
-
-## Releases
-
-- 0.1.0 published as a GitHub release.
+`--lines` treats every input line as a separate value and prints one summary row for each, useful when a database column holds a mixture of encodings. The summary row lists the layer chain only, so secrets stored in such a column are not spilled onto the screen.
